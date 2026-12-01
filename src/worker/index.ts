@@ -1,3 +1,4 @@
+import { ROOT_CONTEXT, propagation } from '@opentelemetry/api';
 import http from 'node:http';
 import { atualizarStatusPedido } from '../db/consultas';
 import { esperarBanco, fecharPool } from '../db/pool';
@@ -5,6 +6,7 @@ import { migrar } from '../db/migracao';
 import { consumirPedido, criarConexaoRedis } from '../fila/fila';
 import { log } from '../telemetria/log';
 import { TIPO_DE_CONTEUDO, coletar } from '../telemetria/metricas';
+import { registrarErro, tracer } from '../telemetria/rastreamento';
 import { decidirStatusDoPedido } from './conciliacao';
 
 const porta = Number(process.env.WORKER_PORT ?? process.env.PORT ?? 8081);
@@ -40,13 +42,40 @@ async function processarMensagem(mensagem: Record<string, unknown>): Promise<voi
   const pedidoId = Number(mensagem.pedido_id);
   const clienteId = String(mensagem.cliente_id);
   const valorTotal = Number(mensagem.valor_total);
+  const contextoDaApi = propagation.extract(
+    ROOT_CONTEXT,
+    (mensagem.contexto ?? {}) as Record<string, string>
+  );
 
-  log.info('mensagem do pedido ' + pedidoId + ' recebida da fila');
+  const atributos = {
+    'pedido.id': pedidoId,
+    'cliente.id': clienteId,
+    'pedido.valor_total': valorTotal,
+  };
 
-  const status = await decidirStatusDoPedido(clienteId, valorTotal);
-  await atualizarStatusPedido(pedidoId, status);
+  await tracer.startActiveSpan(
+    'pedido.processar',
+    { attributes: atributos },
+    contextoDaApi,
+    async (span) => {
+      try {
+        log.info('mensagem do pedido ' + pedidoId + ' recebida da fila', {
+          pedido_id: pedidoId,
+        });
 
-  log.info('pedido ' + pedidoId + ' ficou ' + status);
+        const status = await decidirStatusDoPedido(clienteId, valorTotal, pedidoId);
+        await atualizarStatusPedido(pedidoId, status);
+        span.setAttribute('pedido.status', status);
+
+        log.info('pedido ' + pedidoId + ' ficou ' + status, { pedido_id: pedidoId });
+      } catch (erro) {
+        registrarErro(erro, 'erro ao processar pedido', { pedido_id: pedidoId });
+        throw erro;
+      } finally {
+        span.end();
+      }
+    }
+  );
 }
 
 async function iniciar(): Promise<void> {
@@ -78,7 +107,7 @@ async function iniciar(): Promise<void> {
         await processarMensagem(mensagem);
       }
     } catch (erro) {
-      log.error('erro ao ler a fila: ' + (erro as Error).message);
+      registrarErro(erro, 'erro ao ler a fila');
       await new Promise((resolver) => setTimeout(resolver, 1000));
     }
   }
