@@ -10,7 +10,7 @@ import {
 } from '../db/consultas';
 import { publicarPedido } from '../fila/fila';
 import { log } from '../telemetria/log';
-import { TIPO_DE_CONTEUDO, coletar } from '../telemetria/metricas';
+import { TIPO_DE_CONTEUDO, coletar, pedidosCriados } from '../telemetria/metricas';
 import { registrarErro, tracer } from '../telemetria/rastreamento';
 
 export function criarRotas(redis: Redis): Router {
@@ -70,6 +70,7 @@ export function criarRotas(redis: Redis): Router {
         }
 
         const pedido = await criarPedido(clienteId, itens, precoPorProduto);
+        pedidosCriados.inc();
         span.setAttribute('pedido.id', pedido.id);
         span.setAttribute('pedido.valor_total', pedido.valor_total);
 

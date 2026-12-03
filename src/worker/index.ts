@@ -5,7 +5,7 @@ import { esperarBanco, fecharPool } from '../db/pool';
 import { migrar } from '../db/migracao';
 import { consumirPedido, criarConexaoRedis } from '../fila/fila';
 import { log } from '../telemetria/log';
-import { TIPO_DE_CONTEUDO, coletar } from '../telemetria/metricas';
+import { TIPO_DE_CONTEUDO, coletar, pedidosConfirmados } from '../telemetria/metricas';
 import { registrarErro, tracer } from '../telemetria/rastreamento';
 import { decidirStatusDoPedido } from './conciliacao';
 
@@ -65,6 +65,9 @@ async function processarMensagem(mensagem: Record<string, unknown>): Promise<voi
 
         const status = await decidirStatusDoPedido(clienteId, valorTotal, pedidoId);
         await atualizarStatusPedido(pedidoId, status);
+        if (status === 'confirmado') {
+          pedidosConfirmados.inc();
+        }
         span.setAttribute('pedido.status', status);
 
         log.info('pedido ' + pedidoId + ' ficou ' + status, { pedido_id: pedidoId });
