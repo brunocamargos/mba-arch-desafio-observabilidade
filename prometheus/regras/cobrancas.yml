@@ -1,0 +1,15 @@
+groups:
+  - name: cobrancas
+    rules:
+      - alert: FalhaEmCobrancas
+        expr: |
+          sum(rate(cobrancas_processadas_total{resultado="falha"}[2m]))
+            /
+          sum(rate(cobrancas_processadas_total[2m]))
+            > 14.4 * (1 - 0.995)
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Cobrancas falhando acima do ritmo tolerado pelo SLO de 99.5% em 30 dias
+          description: "Proporcao de cobrancas com falha: {{ $value | humanizePercentage }}. Limiar: 7.2%."
